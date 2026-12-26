@@ -28,7 +28,6 @@ class AccuracyChart:
         axes.tick_params(colors=MUTED, labelsize=9, length=0)
         axes.grid(axis="y", color=BORDER, linewidth=0.8)
         axes.set_axisbelow(True)
-        axes.set_xlabel("Guesses", color=MUTED, fontsize=9)
         axes.axhline(LUCK, color=MUTED, linewidth=1.2, linestyle=(0, (4, 3)))
         end = line[-1] if line else None
         luck_at = LUCK

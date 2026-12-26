@@ -1,3 +1,4 @@
+import time
 import tkinter as tk
 
 from PIL import Image, ImageTk
@@ -5,6 +6,7 @@ from PIL import Image, ImageTk
 from accuracy.chart import AccuracyChart
 from dataset.moves import DATA_FILE, MOVES
 from hand_tracking.hands import MIN_EXAMPLES
+from interface.brain import BrainView
 from interface.sounds import COUNT_SOUND, GO_SOUND, play_sound
 from interface.theme import (
     ACCENT, BG, BORDER, CARD, CARD_SIZE, GREEN, MARGIN, MUTED, RED, TEXT,
@@ -26,6 +28,8 @@ PREPARE_MS = 2500
 RECORD_MS = 4000
 VIDEO_MS = 30
 GLOW_HOLD_MS = 250
+BRAIN_MS = 1000
+FRAME_MS = 25
 GLOW_FADE_MS = 50
 
 
@@ -53,20 +57,23 @@ class App:
         self.backdrop = tk.Label(root, bg=BG, bd=0)
         self.backdrop.place(x=0, y=0)
         page = tk.Frame(root, bg=BG)
-        page.pack(padx=MARGIN, pady=MARGIN)
+        page.pack(side="left", padx=MARGIN, pady=MARGIN)
+        self.brain_timer = None
+        self.brain_shown = True
+        self.brain_view = BrainView(self.learner.weights, self.learner.history)
+        self.brain_picture = ImageTk.PhotoImage(self.brain_view.frame())
+        self.brain = tk.Label(root, image=self.brain_picture, bg=BG, bd=0)
+        self.brain.pack(side="left", padx=(0, MARGIN), pady=MARGIN)
         self.build_header(page)
         self.build_arena(page)
         self.build_result(page)
         self.build_accuracy(page)
         self.build_controls(page)
 
-        root.update_idletasks()
-        size = (root.winfo_reqwidth(), root.winfo_reqheight())
-        self.glows = {
-            "win": [ImageTk.PhotoImage(frame) for frame in glow_frames(size, GREEN)],
-            "throw": [ImageTk.PhotoImage(frame) for frame in glow_frames(size, ACCENT)],
-            "loss": [ImageTk.PhotoImage(frame) for frame in glow_frames(size, RED)],
-        }
+        self.glow_sets = {}
+        self.load_glows()
+        root.bind("<Key-b>", lambda event: self.toggle_brain())
+        root.bind("<Key-B>", lambda event: self.toggle_brain())
         root.bind("<space>", lambda event: self.toggle())
         root.bind("<Key-t>", lambda event: self.teach())
         root.bind("<Key-T>", lambda event: self.teach())
@@ -76,6 +83,37 @@ class App:
         root.bind("<Key-M>", lambda event: self.toggle_move())
         self.refresh()
         self.show_video()
+
+    def load_glows(self):
+        self.root.update_idletasks()
+        size = (self.root.winfo_reqwidth(), self.root.winfo_reqheight())
+        if size not in self.glow_sets:
+            colors = {"win": GREEN, "loss": RED, "throw": ACCENT}
+            self.glow_sets[size] = {
+                name: [ImageTk.PhotoImage(frame) for frame in glow_frames(size, color)]
+                for name, color in colors.items()
+            }
+        self.glows = self.glow_sets[size]
+
+    def toggle_brain(self):
+        if self.glow_timer:
+            self.root.after_cancel(self.glow_timer)
+            self.glow_timer = None
+        self.backdrop.configure(image="")
+        self.brain_shown = not self.brain_shown
+        if self.brain_shown:
+            self.brain.pack(side="left", padx=(0, MARGIN), pady=MARGIN)
+        else:
+            self.brain.pack_forget()
+        self.brain_button.configure(text="Hide graph  (B)" if self.brain_shown else "Show graph  (B)")
+        self.load_glows()
+
+    def animate_brain(self, started):
+        progress = min(1, (time.monotonic() - started) * 1000 / BRAIN_MS)
+        self.brain_picture.paste(self.brain_view.frame(progress))
+        self.brain_timer = None
+        if progress < 1:
+            self.brain_timer = self.root.after(FRAME_MS, self.animate_brain, started)
 
     def label(self, parent, text="", color=TEXT, size=12, weight="normal"):
         family = "Segoe UI Semibold" if weight == "bold" else "Segoe UI"
@@ -105,7 +143,7 @@ class App:
             self.names.append(name)
 
     def build_result(self, page):
-        self.result = self.label(page, "Throw when you hear the chime", size=24, weight="bold")
+        self.result = self.label(page, "Throw on the chime", size=24, weight="bold")
         self.result.pack(pady=(10, 0))
         self.thought = self.label(page, "", MUTED, 13)
         self.thought.pack(pady=(2, 16))
@@ -118,10 +156,6 @@ class App:
         self.label(side, "Guess accuracy", MUTED, 12).pack(anchor="w")
         self.accuracy = self.label(side, size=36, weight="bold")
         self.accuracy.pack(anchor="w")
-        self.recent = self.label(side, color=MUTED, size=11)
-        self.recent.pack(anchor="w")
-        self.learned = self.label(side, color=MUTED, size=11)
-        self.learned.pack(anchor="w")
         self.chart = AccuracyChart(card)
         self.chart.widget.pack(side="right", padx=(0, 12), pady=8)
 
@@ -135,12 +169,14 @@ class App:
         self.view_button.pack(side="right")
         self.move_button = self.button(row, "Show my move  (M)", self.toggle_move, CARD, TEXT)
         self.move_button.pack(side="right", padx=12)
+        self.brain_button = self.button(row, "Hide graph  (B)", self.toggle_brain, CARD, TEXT)
+        self.brain_button.pack(side="right")
 
     def button(self, parent, text, action, fill, ink):
         return tk.Button(
             parent, text=text, command=action, bg=fill, fg=ink, activebackground=BORDER,
             activeforeground=TEXT, font=("Segoe UI Semibold", 12), relief="flat", bd=0,
-            padx=20, pady=10, cursor="hand2", takefocus=0,
+            padx=15, pady=10, cursor="hand2", takefocus=0,
         )
 
     def after(self, delay, action, *args):
@@ -170,7 +206,7 @@ class App:
                 self.names[0].configure(text=f"You: {move}", fg=TEXT)
             else:
                 found = self.camera.hand_visible
-                self.names[0].configure(text="You: hand found" if found else "You: no hand found", fg=MUTED)
+                self.names[0].configure(text="You" if found else "No hand found", fg=MUTED)
         self.root.after(VIDEO_MS, self.show_video)
 
     def draw_you(self, move):
@@ -269,7 +305,7 @@ class App:
             self.thrown = None
             self.show_bot(text_card("Paused", MUTED, 64, caption="Press Space to continue"))
             self.names[1].configure(text="Bot", fg=MUTED)
-            self.result.configure(text="Paused", fg=MUTED)
+            self.result.configure(text="")
             self.thought.configure(text="")
 
     def countdown(self, number):
@@ -279,7 +315,7 @@ class App:
             self.edge = BORDER
             self.thrown = None
             self.names[1].configure(text="Bot", fg=MUTED)
-            self.result.configure(text="Get ready", fg=MUTED)
+            self.result.configure(text="")
             self.thought.configure(text="")
         if number > 1:
             self.after(BEAT_MS, self.countdown, number - 1)
@@ -289,7 +325,7 @@ class App:
         self.throwing = True
         self.edge = ACCENT
         self.flash("throw")
-        self.result.configure(text="Throw!", fg=ACCENT)
+        self.result.configure(text="")
         self.after(SHOW_BOT_MS, self.reveal)
 
     def reveal(self):
@@ -305,7 +341,7 @@ class App:
             self.play(move)
         else:
             self.result.configure(text="Couldn't read your hand", fg=MUTED)
-            self.thought.configure(text="This round isn't counted")
+            self.thought.configure(text="Not counted")
         self.after(REVEAL_MS, self.countdown, 3)
 
     def play(self, move):
@@ -318,23 +354,18 @@ class App:
         self.result.configure(text=message, fg=color)
         if outcome != "draw":
             self.flash(outcome)
-        if self.guess:
-            right = self.guess == move
-            verdict = "and was right" if right else "but was wrong"
-            self.thought.configure(text=f"You threw {move}. The bot guessed {self.guess}, {verdict}")
-        else:
-            self.thought.configure(text=f"You threw {move}. The bot had no guess yet")
+        self.thought.configure(text=f"You threw {move}")
+        last = self.learner.history[-1] if self.learner.history else None
         self.learner.learn(move, self.guess)
+        self.brain_view.play(last, self.guess, move, self.learner.weights, self.learner.history)
+        if self.brain_timer:
+            self.root.after_cancel(self.brain_timer)
+        self.animate_brain(time.monotonic())
         self.refresh()
 
     def refresh(self):
         for key, tally in self.tallies.items():
             tally.configure(text=str(self.score[key]))
         hits = self.learner.hits
-        latest = hits[-20:]
         self.accuracy.configure(text=f"{100 * sum(hits) / len(hits):.0f}%" if hits else "No data")
-        self.recent.configure(
-            text=f"Last {len(latest)}: {100 * sum(latest) / len(latest):.0f}%" if hits else "Play to begin"
-        )
-        self.learned.configure(text=f"Learned from {len(self.learner.history)} moves")
         self.chart.draw(hits)
