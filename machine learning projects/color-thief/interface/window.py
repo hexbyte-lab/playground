@@ -1,16 +1,18 @@
 import math
 import time
 import tkinter as tk
+from collections import Counter
 from tkinter import filedialog
 
 from PIL import Image, ImageTk
 
+from clustering.groups import GROUPS, drop_dots, join_groups
 from features.columns import FEATURES, get_column, make_features
 from interface.cube import ColorCube
 from interface.theme import (
     ACCENT, ACCENT_HOVER, ART, AXES, BG, BOARD, BORDER, CARD, CARD_SIZE, FOOTER, GAP,
     HEADER, MARGIN, MUTED, PADDING, TEXT, TITLE,
-    button_face, dot_sprite, fit_picture, round_corners, rounded_box,
+    button_face, dot_sprite, fit_picture, group_badge, round_corners, rounded_box,
 )
 from sampling.pixels import SAMPLE_SIZE, load_picture, pick_pixels
 
@@ -20,6 +22,10 @@ SLOW_GAP = 0.3
 FAST_SECONDS = 5.5
 FLIGHT = 0.6
 SPIN = 0.22
+DOT_GAP = 0.3
+FALL = 0.55
+JOIN_SECONDS = 2.5
+LINK_GROW = 0.4
 WIDTH = 2 * MARGIN + 3 * CARD_SIZE[0] + 2 * GAP
 HEIGHT = HEADER + CARD_SIZE[1] + MARGIN
 FILETYPES = [("Pictures", "*.jpg *.jpeg *.png *.webp *.bmp")]
@@ -42,6 +48,11 @@ class App:
         self.flying = {}
         self.released = 0
         self.started = 0
+        self.dots = []
+        self.groups = []
+        self.order = []
+        self.dropped = 0
+        self.shown_joined = None
         self.last_frame = time.monotonic()
         self.dragging = None
         self.cube = ColorCube()
@@ -59,6 +70,8 @@ class App:
         self.build_buttons()
         root.bind("<Key-o>", lambda event: self.open_picture())
         root.bind("<Key-O>", lambda event: self.open_picture())
+        root.bind("<Key-d>", lambda event: self.drop_again())
+        root.bind("<Key-D>", lambda event: self.drop_again())
         root.bind("<space>", lambda event: self.pick_again())
         if path:
             self.use_picture(path)
@@ -100,6 +113,7 @@ class App:
             text="Open a picture to start", fill=MUTED, font=("Segoe UI", 13), width=ART[0], justify="center",
         )
         self.build_readout()
+        self.build_groups()
 
     def build_readout(self):
         left = self.card_left(2) + PADDING
@@ -117,14 +131,32 @@ class App:
             )
         self.canvas.itemconfigure("readout", state="hidden")
 
+    def build_groups(self):
+        left = self.card_left(2) + PADDING
+        middle = HEADER + CARD_SIZE[1] - FOOTER / 2 - 2
+        self.badges = []
+        self.counts = []
+        for place in range(GROUPS):
+            x = left + 14 + place * 80
+            self.badges.append(self.canvas.create_image(x, middle, tags="groups"))
+            self.counts.append(self.canvas.create_text(
+                x + 21, middle, fill=TEXT, font=("Segoe UI Semibold", 13), anchor="w", tags="groups",
+            ))
+        self.badge_photos = []
+        self.canvas.itemconfigure("groups", state="hidden")
+
     def build_buttons(self):
         right = self.add_button(
             WIDTH - MARGIN, "Open picture", self.open_picture, (ACCENT, BG), (ACCENT_HOVER, BG)
         )
-        self.add_button(
+        right = self.add_button(
             right - 12, "Pick again", self.pick_again, (CARD, TEXT, BORDER), (BOARD, TEXT, MUTED), "again"
         )
+        self.add_button(
+            right - 12, "Drop again", self.drop_again, (CARD, TEXT, BORDER), (BOARD, TEXT, MUTED), "drop"
+        )
         self.canvas.itemconfigure("again", state="hidden")
+        self.canvas.itemconfigure("drop", state="hidden")
 
     def add_button(self, right, text, action, plain, hover, tag="button"):
         faces = [self.keep(button_face(text, *style)) for style in (plain, hover)]
@@ -176,7 +208,12 @@ class App:
         self.points = []
         self.landed = []
         self.released = 0
+        self.dots = []
+        self.groups = []
         self.canvas.itemconfigure("readout", state="hidden")
+        self.canvas.itemconfigure("groups", state="hidden")
+        self.canvas.itemconfigure("drop", state="hidden")
+        self.canvas.itemconfigure(self.titles[2], text="Features")
         self.canvas.itemconfigure(self.swatch, image="")
 
     def pick_again(self):
@@ -191,6 +228,49 @@ class App:
         self.canvas.itemconfigure(self.art[1], image=self.board_photo)
         self.canvas.itemconfigure(self.titles[1], text="0 random pixels")
         self.started = time.monotonic()
+
+    def drop_again(self):
+        if not self.points or len(self.landed) < len(self.points):
+            return
+        self.dots = drop_dots()
+        self.groups = join_groups(self.points, self.dots)
+        self.order = sorted(
+            range(len(self.points)),
+            key=lambda place: math.dist(self.points[place], self.dots[self.groups[place]]),
+        )
+        self.dropped = time.monotonic()
+        self.shown_joined = None
+        self.badge_photos = [
+            ImageTk.PhotoImage(group_badge(color, number)) for number, color in enumerate(self.dots)
+        ]
+        for badge, photo in zip(self.badges, self.badge_photos):
+            self.canvas.itemconfigure(badge, image=photo)
+        self.canvas.itemconfigure("readout", state="hidden")
+        self.canvas.itemconfigure(self.swatch, image="")
+        self.canvas.itemconfigure("groups", state="normal")
+        self.canvas.itemconfigure("drop", state="normal")
+        self.canvas.itemconfigure(self.titles[2], text=f"{GROUPS} groups")
+
+    def cluster_frame(self, now):
+        since = now - self.dropped
+        dots = []
+        for number, color in enumerate(self.dots):
+            fall = (since - number * DOT_GAP) / FALL
+            if fall > 0:
+                dots.append((color, 1 - (1 - min(1, fall)) ** 3))
+        joining = since - (GROUPS - 1) * DOT_GAP - FALL
+        links = []
+        if joining > 0 and self.dots:
+            joined = min(len(self.order), math.ceil(joining / JOIN_SECONDS * len(self.order)))
+            for turn, place in enumerate(self.order[:joined]):
+                age = joining - turn * JOIN_SECONDS / len(self.order)
+                links.append((self.points[place], self.groups[place], min(1, age / LINK_GROW)))
+        if self.dots and len(links) != self.shown_joined:
+            self.shown_joined = len(links)
+            sizes = Counter(group for _, group, _ in links)
+            for number, item in enumerate(self.counts):
+                self.canvas.itemconfigure(item, text=sizes[number])
+        return dots, links
 
     def small_spot(self, place):
         x, y = self.spots[place]
@@ -265,5 +345,9 @@ class App:
         self.last_frame = now
         self.release(now)
         self.fly(now)
-        self.cube_photo.paste(self.cube.frame([(color, now - born) for color, born in self.landed]))
+        if self.points and not self.dots and len(self.landed) == len(self.points):
+            if now - self.landed[-1][1] > FLIGHT:
+                self.drop_again()
+        dots, links = self.cluster_frame(now)
+        self.cube_photo.paste(self.cube.frame([(color, now - born) for color, born in self.landed], dots, links))
         self.root.after(FRAME_MS, self.animate)

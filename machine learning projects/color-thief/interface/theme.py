@@ -12,6 +12,8 @@ ACCENT = "#7c9cff"
 ACCENT_HOVER = "#9db5ff"
 AXES = {"red": "#ff6b6b", "green": "#3ddc97", "blue": "#7c9cff"}
 
+GROUP_COLORS = ("#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b")
+
 MARGIN = 36
 GAP = 24
 HEADER = 104
@@ -55,6 +57,25 @@ def button_face(text, fill, color, edge=None):
     face = rounded_box(size, 22, fill, BG, edge)
     ImageDraw.Draw(face).text((size[0] / 2, size[1] / 2 - 1), text, font=font, fill=color, anchor="mm")
     return face
+
+
+def draw_big_dot(draw, x, y, radius, color, number, scale):
+    draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill="white")
+    edge = radius - 1.5 * scale
+    draw.ellipse((x - edge, y - edge, x + edge, y + edge), fill=GROUP_COLORS[number])
+    core = radius - 4.5 * scale
+    draw.ellipse((x - core, y - core, x + core, y + core), fill=color)
+    red, green, blue = color
+    ink = "#0e1116" if 0.299 * red + 0.587 * green + 0.114 * blue > 140 else "white"
+    font = ImageFont.truetype(FONTS + "seguisb.ttf", round(radius * 0.95))
+    draw.text((x, y), str(number + 1), font=font, fill=ink, anchor="mm")
+
+
+@lru_cache(maxsize=64)
+def group_badge(color, number):
+    big = Image.new("RGB", (112, 112), CARD)
+    draw_big_dot(ImageDraw.Draw(big), 56, 56, 52, color, number, 4)
+    return big.resize((28, 28), Image.LANCZOS)
 
 
 @lru_cache(maxsize=4096)
