@@ -7,7 +7,7 @@ from features.columns import FEATURES
 from interface.theme import ART, AXES, CARD, FONTS, GROUP_COLORS, draw_big_dot
 
 SCALE = 2
-REACH = 87
+REACH = 78
 DOT = 4.2
 POP = 0.35
 BIG_DOT = 14
@@ -74,5 +74,5 @@ class ColorCube:
             color, fall = dots[number]
             x, y, _ = centers[number]
             y -= DROP_HEIGHT * SCALE * (1 - fall)
-            draw_big_dot(draw, x, y, BIG_DOT * SCALE, color, number, SCALE)
+            draw_big_dot(draw, x, y, BIG_DOT * SCALE, tuple(map(round, color)), number, SCALE)
         return picture.reduce(SCALE)
