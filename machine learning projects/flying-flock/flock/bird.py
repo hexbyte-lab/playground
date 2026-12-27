@@ -23,6 +23,9 @@ class Bird:
         self.fall += GRAVITY
         self.y += self.fall
 
+    def drift(self):
+        self.x -= SPEED
+
     def drop(self):
         if self.y < HEIGHT - RADIUS:
             self.move(False)

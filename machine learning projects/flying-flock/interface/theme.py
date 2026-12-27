@@ -17,6 +17,7 @@ STONE_DARK = "#66749b"
 WINDOW_LIGHT = "#ffd966"
 FEATHERS = "#ffd966"
 GOOD = "#3ddc97"
+BAD = "#ff6b6b"
 SENSES = {"height": "#3ddc97", "speed": "#ffb454", "tower": "#5fd4ff", "gap": "#ff9fb2"}
 
 SHARP = 3
@@ -43,6 +44,12 @@ def button_face(text, fill, color, edge=None):
     face = rounded_box((label.get_width() + 44, 44), 22, fill, edge)
     face.blit(label, label.get_rect(center=(face.get_width() / 2, 21)))
     return face
+
+
+def dot_face(color, radius):
+    big = pygame.Surface((radius * 8, radius * 8), pygame.SRCALPHA)
+    pygame.draw.circle(big, color, (radius * 4, radius * 4), radius * 4)
+    return smooth(big, (radius * 2, radius * 2))
 
 
 def draw_sky():
@@ -85,6 +92,16 @@ def shadowed(font, text, color=TEXT):
     big.blit(font.render(text, True, BG), (2, 3))
     big.blit(face, (0, 0))
     return big
+
+
+def flock_colors(count):
+    colors = []
+    for number in range(count):
+        color = pygame.Color(0)
+        strong, light = ((90, 64), (75, 80), (60, 52))[number % 3]
+        color.hsla = (360 * number / count, strong, light, 100)
+        colors.append(tuple(color)[:3])
+    return colors
 
 
 def draw_bird(color, wing_up):
