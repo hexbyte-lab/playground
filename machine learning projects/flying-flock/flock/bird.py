@@ -13,6 +13,7 @@ class Bird:
         self.fall = 0
         self.alive = True
         self.passed = 0
+        self.far = 0
         self.since_flap = 99
 
     def move(self, flap):
@@ -37,6 +38,7 @@ class Bird:
             self.alive = False
             self.fall = min(self.fall, 0)
             return
+        self.far += SPEED
         for tower in towers:
             edge = tower.x + TOWER_WIDTH
             if edge < self.x <= edge + SPEED:
