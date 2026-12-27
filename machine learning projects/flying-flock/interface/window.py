@@ -4,31 +4,38 @@ import time
 import pygame
 
 from baseline.best import Baseline
+from benchmark.curve import LearningCurve
 from features.normalize import make_features
 from flock.flight import Flight
 from flock.flock import FLOCK, Flock
+from interface.benchmark import BenchmarkView
+from interface.controls import Controls
+from interface.feathers import Feathers
 from interface.network import NetworkView
 from interface.ranking import RankingView
+from interface.scenery import Scenery
 from interface.senses import SPACE, TALL, SensesView
 from interface.theme import (
-    ACCENT, ACCENT_HOVER, BG, BOLD, BORDER, CARD, FEATHERS, GOOD, SOFT, TEXT,
-    button_face, draw_bird, draw_sky, flock_colors, round_corners, shadowed, tower_face,
+    BG, FEATHERS, GOOD, RADIUS, TEXT, draw_bird, flock_colors, key_hint, pill, round_corners, write,
 )
-from sky.towers import HEIGHT, WIDTH
+from sky.towers import HEIGHT, SPEED, WIDTH
 
 FPS = 60
 MARGIN = 32
-HEADER = 80
+HEADER = 84
 PANEL = 340
-GAP = 20
+BRAIN = 470
 TILT = 5
 PAUSE = 0.5
 NEXT_ROUND = 3
 FAST_TICKS = 10
-FAINT = 110
+FAINT = 90
+CHEER = 3
+POP = 0.18
 PRESS = (pygame.K_SPACE, pygame.K_UP)
 SKY = pygame.Rect(MARGIN, HEADER, WIDTH, HEIGHT)
-WINDOW = (WIDTH + GAP + PANEL + 2 * MARGIN, HEADER + HEIGHT + SPACE + TALL + 24)
+SIDE = SKY.right + SPACE
+WINDOW = (SIDE + PANEL + MARGIN, HEADER + HEIGHT + SPACE + TALL + MARGIN)
 
 
 class App:
@@ -43,28 +50,15 @@ class App:
         pygame.display.set_icon(self.art[FEATHERS, True])
         self.screen = pygame.display.set_mode(WINDOW)
         self.clock = pygame.time.Clock()
-        self.title = pygame.font.Font(BOLD, 36).render("Flying Flock", True, TEXT)
-        self.huge = pygame.font.Font(BOLD, 84)
-        self.large = pygame.font.Font(BOLD, 28)
-        self.medium = pygame.font.Font(BOLD, 21)
-        self.sky = draw_sky()
         self.view = pygame.Surface((WIDTH, HEIGHT))
-        self.corners = round_corners((WIDTH, HEIGHT), 20)
-        self.tower = tower_face()
-        self.tower_above = pygame.transform.flip(self.tower, False, True)
-        self.new_best = button_face("New best!", GOOD, BG)
-        solid = ((ACCENT, BG), (ACCENT_HOVER, BG))
-        soft = ((CARD, TEXT, BORDER), (SOFT, TEXT, BORDER))
-        self.faces = {
-            name: [button_face(name, *style) for style in styles]
-            for name, styles in (
-                ("Start", solid), ("Pause", solid), ("You play", soft), ("Flock", soft),
-                ("Fast", soft), ("Slow", soft), ("New flock", soft),
-            )
-        }
+        self.corners = round_corners((WIDTH, HEIGHT), RADIUS)
         self.turned = {}
+        self.scenery = Scenery()
+        self.feathers = Feathers()
+        self.controls = Controls()
         self.senses = SensesView(WIDTH)
-        self.network = NetworkView((PANEL, HEIGHT + SPACE + TALL))
+        self.network = NetworkView((PANEL, BRAIN))
+        self.benchmark = BenchmarkView((PANEL, HEIGHT + TALL - BRAIN))
         self.ranking = RankingView(FLOCK, self.art, self.colors)
         self.baseline = baseline or Baseline()
         self.open = True
@@ -75,13 +69,18 @@ class App:
     def new_flock(self):
         self.running = False
         self.round = 1
+        self.curve = LearningCurve()
+        self.cheered = None
         self.show(Flock())
 
     def next_round(self):
         self.round += 1
+        self.curve.finish_round()
         self.show(self.flock.next_flock())
 
     def show_flock(self):
+        if not self.human:
+            return
         self.running = False
         if self.flock.flight.over():
             self.next_round()
@@ -91,10 +90,15 @@ class App:
     def show(self, flock):
         self.human = False
         self.flock = flock
-        self.flight = flock.flight
+        self.start(flock.flight)
+        self.follow()
+
+    def start(self, flight):
+        self.flight = flight
         self.ended = None
         self.record = False
-        self.follow()
+        self.popped = 0
+        self.feathers.clear()
 
     def follow(self):
         self.followed = next(number for number, bird in enumerate(self.flight.birds) if bird.alive)
@@ -104,26 +108,32 @@ class App:
         if self.fast:
             self.running = True
 
+    def you_play(self):
+        if not self.human:
+            self.get_ready()
+
     def get_ready(self):
         self.human = True
         self.running = False
-        self.flight = Flight(1)
-        self.followed = 0
         self.flap = False
-        self.ended = None
-        self.record = False
+        self.followed = 0
+        self.start(Flight(1))
 
     def buttons(self):
+        _, tabs = self.controls.tab_areas(SKY.right, HEADER / 2)
+        yield "Flock", tabs["Flock"], self.show_flock
+        yield "You play", tabs["You play"], self.you_play
+        if self.human:
+            return
         right = WINDOW[0] - MARGIN
-        shown = [("Flock", self.show_flock)] if self.human else [
-            ("Pause" if self.running else "Start", self.toggle), ("Slow" if self.fast else "Fast", self.change_speed),
-            ("New flock", self.new_flock), ("You play", self.get_ready),
-        ]
-        for name, action in shown:
-            area = self.faces[name][0].get_rect(midright=(right, HEADER / 2))
+        for name, action in (
+            ("Pause" if self.running else "Start", self.toggle),
+            ("Slow" if self.fast else "Fast", self.change_speed),
+            ("New flock", self.new_flock),
+        ):
+            area = self.controls.faces[name][0].get_rect(midright=(right, HEADER / 2))
             yield name, area, action
-            widest = {"Start": "Pause", "Fast": "Slow"}.get(name, name)
-            right -= self.faces[widest][0].get_width() + 12
+            right = area.left - 10
 
     @property
     def bird(self):
@@ -149,6 +159,8 @@ class App:
             self.open = False
         elif event.type == pygame.KEYDOWN and event.key in PRESS:
             self.press()
+        elif event.type == pygame.KEYDOWN and event.key == pygame.K_f and not self.human:
+            self.change_speed()
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             for _, area, action in list(self.buttons()):
                 if area.collidepoint(event.pos):
@@ -170,17 +182,36 @@ class App:
             if not self.human and (self.fast or time.monotonic() - self.ended > NEXT_ROUND):
                 self.next_round()
             return
+        alive = [number for number, bird in enumerate(self.flight.birds) if bird.alive]
+        before = self.flight.best()
         if self.human:
             self.flight.tick([self.flap])
             self.flap = False
         else:
             self.flock.tick()
+            self.curve.update(self.flight.best())
+            if not self.cheered and self.flight.best() > self.baseline.best:
+                self.cheered = time.monotonic()
+        self.scenery.scroll += SPEED
+        self.react(alive, before)
         if self.flight.over():
             self.ended = time.monotonic()
             self.record = self.human and self.baseline.beat(self.flight.best())
+            if self.record:
+                self.cheered = None
             self.order = self.flock.ranking()
         elif not self.bird.alive:
             self.follow()
+
+    def react(self, alive, before):
+        if self.fast and not self.human:
+            return
+        if self.flight.best() > before:
+            self.popped = time.monotonic()
+        for number in alive:
+            bird = self.flight.birds[number]
+            if not bird.alive:
+                self.feathers.burst(bird.x, bird.y, self.color(number))
 
     def bird_face(self, color, wing_up, angle, faint):
         key = color, wing_up, angle, faint
@@ -205,43 +236,52 @@ class App:
             self.view.blit(face, face.get_rect(center=(bird.x, bird.y + float_up)))
 
     def draw_flight(self):
-        self.view.blit(self.sky, (0, 0))
-        for tower in self.flight.towers.line:
-            self.view.blit(self.tower_above, (tower.x, tower.top - HEIGHT))
-            self.view.blit(self.tower, (tower.x, tower.bottom))
+        self.scenery.draw(self.view, self.flight.towers.line)
         if self.bird.alive:
             self.senses.draw_lines(self.view, self.bird, self.flight.towers.line)
         self.draw_birds()
+        self.feathers.draw(self.view)
 
     def draw_words(self):
-        middle = WIDTH / 2
-        if self.running:
-            score = shadowed(self.huge, str(self.flight.best()))
-            self.view.blit(score, score.get_rect(center=(middle, 80)))
-        if self.record:
-            self.view.blit(self.new_best, self.new_best.get_rect(center=(middle, 160)))
+        now, middle = time.monotonic(), WIDTH / 2
+        if not self.human and self.ended:
+            self.ranking.draw(self.view, self.order, self.flight.birds, now - self.ended)
         if self.human:
-            if not self.running or self.ended:
-                hint = shadowed(self.large, "Space to try again" if self.ended else "Space to flap")
-                self.view.blit(hint, hint.get_rect(center=(middle, HEIGHT * 0.7)))
-            return
-        if self.ended:
-            self.ranking.draw(self.view, self.order, self.flight.birds, time.monotonic() - self.ended)
-        flying = shadowed(self.medium, f"flying  {self.flight.flying()} / {FLOCK}")
-        self.view.blit(flying, (22, 16))
-        count = shadowed(self.medium, f"round  {self.round}")
-        self.view.blit(count, count.get_rect(topright=(WIDTH - 22, 16)))
+            self.place(pill(f"best  {self.baseline.best}"), topright=(WIDTH - 16, 16))
+        else:
+            self.place(pill(f"flying  {self.flight.flying()} / {FLOCK}"), topleft=(16, 16))
+            self.place(pill(f"round  {self.round}"), topright=(WIDTH - 16, 16))
+        if self.running:
+            score = pill(str(self.flight.best()), 58, tall=78)
+            swell = max(0, 1 - (now - self.popped) / POP)
+            if swell:
+                score = pygame.transform.rotozoom(score, 0, 1 + 0.16 * swell)
+            self.place(score, center=(middle, 58))
+        cheering = not self.human and self.cheered and now - self.cheered < CHEER
+        if self.record or cheering:
+            text = "New best!" if self.record else "The flock beat you!"
+            self.place(pill(text, 20, GOOD, BG, 42), center=(middle, 126))
+        if not self.running or (self.human and self.ended):
+            ending = "to try again" if self.ended and self.human else "to flap" if self.human else "to fly"
+            if self.human or not self.ended:
+                self.place(key_hint("Press", "Space", ending), center=(middle, HEIGHT * 0.72))
+
+    def place(self, face, **spot):
+        self.view.blit(face, face.get_rect(**spot))
 
     def draw_header(self):
-        self.screen.blit(self.title, self.title.get_rect(midleft=(MARGIN, HEADER / 2)))
-        best = self.medium.render(f"Your best  {self.baseline.best}", True, TEXT)
-        self.screen.blit(best, best.get_rect(midleft=(MARGIN + self.title.get_width() + 36, HEADER / 2 + 3)))
+        logo = self.bird_face(FEATHERS, True, 0, False)
+        self.screen.blit(logo, logo.get_rect(midleft=(MARGIN - 3, HEADER / 2 - 1)))
+        write(self.screen, "Flying Flock", 32, True, TEXT, midleft=(MARGIN + 56, HEADER / 2 - 2))
         pointer = pygame.mouse.get_pos()
+        box, tabs = self.controls.tab_areas(SKY.right, HEADER / 2)
+        self.controls.draw_tabs(self.screen, box, tabs, "You play" if self.human else "Flock", pointer)
         hovering = False
         for name, area, _ in self.buttons():
             hover = area.collidepoint(pointer)
             hovering = hovering or hover
-            self.screen.blit(self.faces[name][hover], area)
+            if name not in tabs:
+                self.controls.draw_button(self.screen, name, area, hover)
         if hovering != self.hovering:
             self.hovering = hovering
             pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hovering else pygame.SYSTEM_CURSOR_ARROW)
@@ -254,11 +294,14 @@ class App:
         self.view.blit(self.corners, (0, 0))
         self.screen.blit(self.view, SKY)
         features = make_features([self.bird], self.flight.towers.line)[0].tolist()
-        self.senses.draw_cards(self.screen, MARGIN, HEADER + HEIGHT + SPACE, features)
+        self.senses.draw_cards(self.screen, MARGIN, SKY.bottom + SPACE, features)
         brain = None if self.human else self.flock.brains[self.followed]
-        self.network.draw(self.screen, MARGIN + WIDTH + GAP, HEADER, features, brain, self.bird)
         face = self.bird_face(self.color(self.followed), True, 0, False)
-        self.screen.blit(face, face.get_rect(center=(WINDOW[0] - MARGIN - 40, HEADER + 32)))
+        self.network.draw(self.screen, SIDE, HEADER, features, brain, self.bird, face)
+        self.benchmark.draw(
+            self.screen, SIDE, HEADER + BRAIN + SPACE,
+            self.curve, self.baseline.best, pygame.mouse.get_pos(),
+        )
 
     def frame(self):
         for event in pygame.event.get():

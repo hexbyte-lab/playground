@@ -1,47 +1,44 @@
 import pygame
 
 from features.measure import FEATURES, gap_middle, next_tower
-from interface.theme import BOLD, BORDER, CARD, FONT, SENSES, SOFT, TEXT, rounded_box
+from interface.theme import BORDER, CARD, MUTED, RADIUS, SENSES, SOFT, bar, dot_face, rounded_box, write
 from sky.towers import HEIGHT, TOWER_WIDTH
 
 SPACE = 16
 TALL = 72
-DASH = 8
+DASH = 6
 
 
 class SensesView:
     def __init__(self, width):
         self.wide = (width - SPACE * (len(FEATURES) - 1)) // len(FEATURES)
-        self.card = rounded_box((self.wide, TALL), 16, CARD, BORDER)
-        self.font = pygame.font.Font(FONT, 19)
-        self.bold = pygame.font.Font(BOLD, 21)
 
     def draw_cards(self, screen, left, top, features):
         for number, (name, value) in enumerate(zip(FEATURES, features)):
             x = left + number * (self.wide + SPACE)
-            color = SENSES[name]
-            screen.blit(self.card, (x, top))
-            pygame.draw.circle(screen, color, (x + 22, top + 25), 5)
-            label = self.font.render(name, True, TEXT)
-            screen.blit(label, label.get_rect(midleft=(x + 36, top + 24)))
-            text = self.bold.render(f"{value:.2f}", True, TEXT)
-            screen.blit(text, text.get_rect(midright=(x + self.wide - 18, top + 24)))
-            self.draw_bar(screen, x + 18, top + 48, self.wide - 36, value, color, name == "speed")
+            screen.blit(rounded_box((self.wide, TALL), RADIUS, CARD, BORDER), (x, top))
+            write(screen, name, 17, color=MUTED, midleft=(x + 18, top + 25))
+            write(screen, f"{value:.2f}", 20, True, midright=(x + self.wide - 18, top + 25))
+            self.draw_bar(screen, x + 18, top + 48, self.wide - 36, value, SENSES[name], name == "speed")
 
     def draw_bar(self, screen, x, y, room, value, color, both_ways):
-        pygame.draw.rect(screen, SOFT, (x, y, room, 8), border_radius=4)
+        bar(screen, SOFT, pygame.Rect(x, y, room, 6))
         start = x + room / 2 if both_ways else x
         end = x + value * room
-        area = pygame.Rect(round(min(start, end)), y, max(2, round(abs(end - start))), 8)
-        pygame.draw.rect(screen, color, area, border_radius=4)
+        if abs(end - start) >= 3:
+            bar(screen, color, pygame.Rect(round(min(start, end)), y, round(abs(end - start)), 6))
+        if both_ways:
+            pygame.draw.rect(screen, MUTED, (round(start) - 1, y - 3, 2, 12))
 
     def draw_lines(self, view, bird, towers):
         tower = next_tower(bird, towers)
         middle = tower.x + TOWER_WIDTH / 2
-        self.dashes(view, SENSES["height"], (bird.x, bird.y + 24), (bird.x, HEIGHT))
-        self.dashes(view, SENSES["gap"], (middle, gap_middle(tower)), (middle, HEIGHT))
-        self.dashes(view, SENSES["tower"], (bird.x + 28, bird.y), (tower.x + TOWER_WIDTH, bird.y))
-        pygame.draw.circle(view, SENSES["gap"], (middle, gap_middle(tower)), 7)
+        self.dashes(view, SENSES["height"], (bird.x, bird.y + 24), (bird.x, HEIGHT - 8))
+        self.dashes(view, SENSES["gap"], (middle, gap_middle(tower) + 10), (middle, HEIGHT - 8))
+        self.dashes(view, SENSES["tower"], (bird.x + 30, bird.y), (tower.x + TOWER_WIDTH, bird.y))
+        for color, radius in ((SENSES["gap"], 7), ("#ffffff", 3)):
+            dot = dot_face(color, radius)
+            view.blit(dot, dot.get_rect(center=(middle, gap_middle(tower))))
         self.arrow(view, bird)
 
     def dashes(self, view, color, start, end):
@@ -50,14 +47,16 @@ class SensesView:
         while place < limit:
             stop = min(place + DASH, limit)
             line = [(place, start[1]), (stop, start[1])] if along == 0 else [(start[0], place), (start[0], stop)]
-            pygame.draw.line(view, color, *line, 3)
+            pygame.draw.line(view, color, *line, 2)
             place += DASH * 2
 
     def arrow(self, view, bird):
-        reach = max(-60, min(60, bird.fall * 5))
-        if abs(reach) < 8:
+        reach = max(-56, min(56, bird.fall * 5))
+        if abs(reach) < 10:
             return
         x, tip = bird.x - 34, bird.y + reach
         back = tip - (8 if reach > 0 else -8)
-        pygame.draw.line(view, SENSES["speed"], (x, bird.y), (x, back), 4)
-        pygame.draw.polygon(view, SENSES["speed"], [(x, tip), (x - 7, back), (x + 8, back)])
+        pygame.draw.line(view, SENSES["speed"], (x, bird.y), (x, back), 3)
+        head = [(x + 0.5, tip), (x - 5.5, back), (x + 6.5, back)]
+        pygame.draw.polygon(view, SENSES["speed"], head)
+        pygame.draw.aalines(view, SENSES["speed"], True, head)
