@@ -17,11 +17,12 @@ GROUP_COLORS = ("#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23"
 MARGIN = 32
 GAP = 20
 HEADER = 100
-CARD_SIZE = (400, 500)
+CARD_SIZE = (400, 568)
 PADDING = 22
 TITLE = 58
 FOOTER = 62
-ART = (CARD_SIZE[0] - 2 * PADDING, CARD_SIZE[1] - TITLE - FOOTER)
+CODES = 68
+ART = (CARD_SIZE[0] - 2 * PADDING, CARD_SIZE[1] - TITLE - CODES - FOOTER)
 FONTS = "C:/Windows/Fonts/"
 
 
@@ -93,6 +94,10 @@ def loss_line(losses, size=(90, 28)):
     x, y = trail[-1]
     draw.ellipse((x - 14, y - 14, x + 14, y + 14), fill=TEXT)
     return big.resize(size, Image.LANCZOS)
+
+
+def swatch_face(color):
+    return round_corners(Image.new("RGB", (20, 20), color), CARD, 6)
 
 
 @lru_cache(maxsize=64)

@@ -10,11 +10,12 @@ from clustering.groups import FEWEST, GROUPS, MOST, drop_dots
 from features.columns import FEATURES, get_column, make_features
 from interface.cube import ColorCube
 from interface.theme import (
-    ACCENT, ACCENT_HOVER, ART, AXES, BG, BOARD, BORDER, CARD, CARD_SIZE, FOOTER, GAP,
+    ACCENT, ACCENT_HOVER, ART, AXES, BG, BOARD, BORDER, CARD, CARD_SIZE, CODES, FOOTER, GAP,
     HEADER, MARGIN, MUTED, PADDING, TEXT, TITLE,
-    button_face, dot_sprite, fit_picture, group_badge, knob_face, loss_line, round_corners, rounded_box,
+    button_face, dot_sprite, fit_picture, group_badge, knob_face, loss_line, round_corners, rounded_box, swatch_face,
 )
 from kmeans.epochs import run_epochs
+from quantization.codes import color_code
 from quantization.paint import paint_row
 from sampling.pixels import SAMPLE_SIZE, load_picture, pick_pixels
 
@@ -37,6 +38,8 @@ INSTANT = 1000
 REPAINT_SECONDS = 0.5
 PAINT_BUDGET = 0.02
 CARDS = 4
+CODES_PER_ROW = 4
+COPIED_MS = 900
 WIDTH = 2 * MARGIN + CARDS * CARD_SIZE[0] + (CARDS - 1) * GAP
 HEIGHT = HEADER + CARD_SIZE[1] + MARGIN
 FILETYPES = [("Pictures", "*.jpg *.jpeg *.png *.webp *.bmp")]
@@ -141,6 +144,7 @@ class App:
         self.build_readout()
         self.build_groups()
         self.build_slider()
+        self.build_codes()
 
     def build_readout(self):
         left = self.card_left(2) + PADDING
@@ -202,6 +206,47 @@ class App:
         self.canvas.tag_bind("grip", "<Leave>", lambda event: self.canvas.configure(cursor=""))
         self.place_knob()
         self.canvas.itemconfigure("slider", state="hidden")
+
+    def build_codes(self):
+        left = self.card_left(3) + PADDING
+        top = HEADER + CARD_SIZE[1] - FOOTER - CODES
+        self.codes = []
+        self.swatches = []
+        self.swatch_photos = []
+        for place in range(MOST):
+            x = left + place % CODES_PER_ROW * ART[0] / CODES_PER_ROW
+            y = top + 22 + place // CODES_PER_ROW * 30
+            tag = f"code{place}"
+            self.swatches.append(self.canvas.create_image(x, y, anchor="w", tags=tag))
+            self.codes.append(self.canvas.create_text(
+                x + 26, y, fill=TEXT, font=("Consolas", 11), anchor="w", tags=tag,
+            ))
+            self.canvas.tag_bind(tag, "<Button-1>", lambda event, place=place: self.copy_code(place))
+            self.canvas.tag_bind(tag, "<Enter>", lambda event: self.canvas.configure(cursor="hand2"))
+            self.canvas.tag_bind(tag, "<Leave>", lambda event: self.canvas.configure(cursor=""))
+        self.palette = []
+
+    def show_codes(self, palette):
+        self.palette = palette
+        for swatch in self.swatches:
+            self.canvas.itemconfigure(swatch, image="")
+        self.swatch_photos = [ImageTk.PhotoImage(swatch_face(color)) for color in palette]
+        for swatch, photo in zip(self.swatches, self.swatch_photos):
+            self.canvas.itemconfigure(swatch, image=photo)
+        for place in range(MOST):
+            self.show_code(place)
+
+    def show_code(self, place):
+        text = color_code(self.palette[place]) if place < len(self.palette) else ""
+        self.canvas.itemconfigure(self.codes[place], text=text)
+
+    def copy_code(self, place):
+        if place >= len(self.palette):
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(color_code(self.palette[place]))
+        self.canvas.itemconfigure(self.codes[place], text="Copied")
+        self.root.after(COPIED_MS, self.show_code, place)
 
     def place_knob(self):
         start, end = self.track
@@ -295,6 +340,7 @@ class App:
         self.dots = []
         self.groups = []
         self.painting = None
+        self.show_codes([])
         self.canvas.itemconfigure("readout", state="hidden")
         self.canvas.itemconfigure("groups", state="hidden")
         self.canvas.itemconfigure("drop", state="hidden")
@@ -317,13 +363,16 @@ class App:
 
     def clear_painting(self):
         self.painting = None
+        self.show_codes([])
         self.painted = Image.new("RGB", self.small_size, BOARD)
         self.painted_photo = ImageTk.PhotoImage(round_corners(self.painted, CARD))
         self.canvas.itemconfigure(self.art[3], image=self.painted_photo)
 
     def start_painting(self, now, seconds):
+        palette = [solid(color) for color in self.history[-1][0]]
+        self.show_codes(palette)
         self.painting = {
-            "palette": [solid(color) for color in self.history[-1][0]],
+            "palette": palette,
             "known": {}, "row": 0, "started": now, "seconds": seconds,
         }
 
