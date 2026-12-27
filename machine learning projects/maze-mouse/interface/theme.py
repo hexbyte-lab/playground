@@ -10,6 +10,9 @@ FLOOR = ("#222833", "#262d39")
 WALL = "#8b9ac0"
 BEST = "#7c9cff"
 RANDOM = "#ffb454"
+MUTED = "#9aa4b2"
+GOOD = "#3ddc97"
+BAD = "#ff6b6b"
 
 MARGIN = 32
 HEADER = 96
@@ -107,3 +110,48 @@ def draw_mouse():
         oval("white", x - 5, 123, x + 2, 130)
     oval(pink, 227, 66, 253, 92)
     return smooth(big, (MOUSE_SIZE * 2, MOUSE_SIZE * 2))
+
+
+def draw_cheese():
+    big = pygame.Surface((480, 480), pygame.SRCALPHA)
+    top, front, hole = "#ffd966", "#f5b93d", "#d99a22"
+    pygame.draw.polygon(big, top, [(60, 250), (330, 110), (420, 250)])
+    pygame.draw.rect(big, front, (60, 246, 360, 124), border_bottom_left_radius=18, border_bottom_right_radius=18)
+    for x, y, radius in ((140, 310, 26), (250, 335, 20), (340, 295, 30)):
+        pygame.draw.circle(big, hole, (x, y), radius)
+    pygame.draw.ellipse(big, front, (270, 175, 64, 34))
+    return smooth(big, (MOUSE_SIZE, MOUSE_SIZE))
+
+
+def draw_cat():
+    big = pygame.Surface((480, 480), pygame.SRCALPHA)
+    fur, dark, pink, eye, ink = "#8d87a8", "#6c6688", "#ff9fb2", "#b8f060", "#14171d"
+    for side in (-1, 1):
+        ear = [(240 + side * x, y) for x, y in ((166, 60), (40, 130), (160, 230))]
+        inner = [(240 + side * x, y) for x, y in ((148, 98), (74, 138), (146, 200))]
+        pygame.draw.polygon(big, fur, ear)
+        pygame.draw.polygon(big, pink, inner)
+    pygame.draw.ellipse(big, fur, (62, 110, 356, 310))
+    for x in (200, 240, 280):
+        pygame.draw.line(big, dark, (x, 122), (x, 172), 14)
+    for x in (165, 315):
+        pygame.draw.ellipse(big, eye, (x - 40, 212, 80, 68))
+        pygame.draw.ellipse(big, ink, (x - 11, 214, 22, 64))
+    pygame.draw.polygon(big, pink, [(218, 306), (262, 306), (240, 332)])
+    for side in (-1, 1):
+        pygame.draw.line(big, ink, (240, 332), (240 + side * 34, 358), 8)
+        for y in (312, 340):
+            pygame.draw.line(big, "#d8d4e6", (240 + side * 80, y), (240 + side * 200, y + (y - 326)), 7)
+    return smooth(big, (MOUSE_SIZE, MOUSE_SIZE))
+
+
+def way_face(action, color, strength):
+    unit = CELL * SHARP
+    big = pygame.Surface((unit, unit), pygame.SRCALPHA)
+    middle, tip, base, half = unit / 2, unit * 0.1, unit * 0.27, unit * 0.15
+    points = [(middle, tip), (middle - half, base), (middle + half, base)]
+    pygame.draw.polygon(big, color, points)
+    turns = {"up": 0, "left": 90, "down": 180, "right": 270}
+    face = smooth(pygame.transform.rotate(big, turns[action]), (CELL, CELL))
+    face.set_alpha(round(255 * strength))
+    return face
