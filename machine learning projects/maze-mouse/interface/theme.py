@@ -96,6 +96,24 @@ def arrow_face(action, strength):
     return face
 
 
+def bubble_face(text, tail, below):
+    label = pygame.font.Font(BOLD, 18).render(text, True, BG)
+    width, height, point = label.get_width() + 32, 40, 10
+    big = pygame.Surface((width * SHARP, (height + point) * SHARP), pygame.SRCALPHA)
+    top = point if below else 0
+    pygame.draw.rect(big, TEXT, (0, top * SHARP, width * SHARP, height * SHARP), border_radius=14 * SHARP)
+    base, tip = (top + 1, 0) if below else (height - 1, height + point)
+    corners = [(tail - 9, base), (tail + 9, base), (tail, tip)]
+    pygame.draw.polygon(big, TEXT, [(x * SHARP, y * SHARP) for x, y in corners])
+    face = smooth(big, (width, height + point))
+    face.blit(label, label.get_rect(center=(width / 2, top + height / 2 - 1)))
+    return face
+
+
+def bubble_width(text):
+    return pygame.font.Font(BOLD, 18).size(text)[0] + 32
+
+
 def draw_maze(maze):
     side = maze.size * CELL + 2 * PADDING
     board = rounded_box((side, side), 20, CARD, BORDER)

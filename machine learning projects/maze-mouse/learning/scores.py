@@ -14,5 +14,10 @@ def new_scores(size):
 def push_score(scores, cell, action, points, following, over):
     way = WAYS.index(action)
     future = 0 if over else scores[following].max()
-    surprise = points + LOOK_AHEAD * future - scores[cell][way]
+    before = float(scores[cell][way])
+    surprise = float(points + LOOK_AHEAD * future - before)
     scores[cell][way] += LEARNING_RATE * surprise
+    return {
+        "before": before, "after": float(scores[cell][way]),
+        "points": points, "future": float(future), "surprise": surprise,
+    }

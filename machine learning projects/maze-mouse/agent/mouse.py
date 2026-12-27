@@ -17,7 +17,7 @@ class Mouse:
 
     def feel(self, before, action, points, over):
         self.points += points
-        push_score(self.scores, before, action, points, self.cell, over)
+        return push_score(self.scores, before, action, points, self.cell, over)
 
     def go_home(self):
         self.cell = START

@@ -6,17 +6,19 @@ import pygame
 from agent.mouse import START, Mouse
 from curve.history import History
 from exploration.choose import EXPLORE
+from interface.behind import BehindScenes
 from interface.chart import CurveChart
 from interface.theme import (
     ACCENT, ACCENT_HOVER, BAD, BEST, BG, BOLD, BORDER, CARD, CELL, FLOOR, FONT, FOOTER,
     GAP, GOOD, HEADER, MARGIN, MUTED, PADDING, PANEL, RANDOM, TEXT,
-    arrow_face, block_face, button_face, dot_face, draw_cat, draw_cheese, draw_maze, draw_mouse,
+    arrow_face, block_face, bubble_face, bubble_width, button_face, dot_face, draw_cat, draw_cheese, draw_maze, draw_mouse,
     rounded_box, way_face,
 )
 from learning.scores import WAYS
 from maze.grid import SIZE, step
 from maze.places import build_world, find_path
 from policy.best import best_way
+from policy.route import count_steps, walk_policy
 from reward.points import REWARDS, give_points, round_over
 
 FPS = 60
@@ -30,7 +32,10 @@ SHADES = 20
 HEADINGS = {"up": 0, "left": 90, "down": 180, "right": 270}
 KEYS = {pygame.K_UP: "up", pygame.K_DOWN: "down", pygame.K_LEFT: "left", pygame.K_RIGHT: "right"}
 SIDE = SIZE * CELL + 2 * PADDING
-HINTS = 150
+HINTS = 104
+BEHIND = 212
+CURVE = SIDE - HINTS - BEHIND - 2 * GAP
+NO_PATHS = "No paths to the cheese"
 FLASH = 0.5
 WINDOW = (SIDE + GAP + PANEL + 2 * MARGIN, HEADER + SIDE + FOOTER)
 
@@ -82,17 +87,20 @@ class App:
 
     def build_panel(self):
         self.panel_left = MARGIN + SIDE + GAP
-        self.curve_card = rounded_box((PANEL, SIDE - HINTS - GAP), 20, CARD, BORDER)
+        self.curve_card = rounded_box((PANEL, CURVE), 20, CARD, BORDER)
+        self.behind_card = rounded_box((PANEL, BEHIND), 20, CARD, BORDER)
         self.hint_card = rounded_box((PANEL, HINTS), 20, CARD, BORDER)
         heading = pygame.font.Font(BOLD, 20)
         self.curve_card.blit(heading.render("Learning curve", True, TEXT), (22, 16))
-        block = block_face(36)
-        cheese = pygame.transform.smoothscale(self.cheese_art, (40, 40))
-        for art, text, y in ((cheese, "Drag the cheese", 46), (block, "Tap a square for a wall", 104)):
+        self.behind = BehindScenes(PANEL - 44)
+        block = block_face(30)
+        cheese = pygame.transform.smoothscale(self.cheese_art, (34, 34))
+        for art, text, y in ((cheese, "Drag the cheese", 32), (block, "Tap a square for a wall", 74)):
             self.hint_card.blit(art, art.get_rect(center=(44, y)))
             label = self.font.render(text, True, TEXT)
             self.hint_card.blit(label, label.get_rect(midleft=(80, y)))
-        self.chart = CurveChart((PANEL - 24, SIDE - HINTS - GAP - 64))
+        self.found_face = button_face("Found!", GOOD, BG)
+        self.chart = CurveChart((PANEL - 24, CURVE - 58))
 
     def buttons(self):
         right = WINDOW[0] - MARGIN
@@ -112,6 +120,8 @@ class App:
         self.tries = {False: 0, True: 0}
         self.round = 1
         self.history = History()
+        self.behind.forget()
+        self.celebrated = False
         self.dragging = None
         self.flash = None
         self.popups = []
@@ -124,6 +134,7 @@ class App:
         self.waiting = None
         self.ended = None
         self.place = self.mouse.cell
+        self.check_paths()
         self.angle = HEADINGS["down" if self.maze.can_move(self.mouse.cell, "down") else "right"]
 
     def toggle(self):
@@ -146,8 +157,28 @@ class App:
         row = (spot[1] - HEADER - PADDING) // CELL
         return (row, column) if self.maze.inside((row, column)) else None
 
-    def solvable(self, cheese):
-        return all(find_path(self.maze, start, cheese, avoid=self.cat) for start in {START, self.mouse.cell} - {self.cat})
+    def check_paths(self):
+        starts = {START, self.mouse.cell} - {self.cat}
+        self.stuck = not all(find_path(self.maze, start, self.cheese, avoid=self.cat) for start in starts)
+        if self.stuck:
+            self.bubble = self.make_bubble()
+        self.check_found()
+
+    def check_found(self):
+        self.shortest = count_steps(find_path(self.maze, START, self.cheese, avoid=self.cat))
+        self.route = count_steps(walk_policy(self.mouse.scores, self.maze, START, self.cheese, self.cat))
+        self.found = self.route is not None and self.route == self.shortest
+        if self.found and not self.celebrated:
+            self.celebrated = True
+            self.history.mark("found")
+
+    def make_bubble(self):
+        x, y = self.middle(self.cat)
+        width = bubble_width(NO_PATHS)
+        left = max(MARGIN + 8, min(MARGIN + SIDE - 8 - width, x - width / 2))
+        below = self.cat[0] == 0
+        face = bubble_face(NO_PATHS, x - left, below)
+        return face, (left, y + 28 if below else y - 28 - face.get_height())
 
     def refuse(self, cell):
         self.flash = (cell, time.monotonic())
@@ -167,11 +198,9 @@ class App:
                 self.refuse(cell)
                 return
             self.maze.blocks.add(cell)
-            if not self.solvable(self.cheese):
-                self.maze.blocks.remove(cell)
-                self.refuse(cell)
-                return
         self.history.mark("wall")
+        self.celebrated = False
+        self.check_paths()
         self.board = draw_maze(self.maze)
 
     def drop_cheese(self, spot):
@@ -179,11 +208,13 @@ class App:
         cell = self.cell_at(spot)
         if not cell or cell == self.cheese:
             return
-        if cell in {START, self.cat, self.mouse.cell} | self.maze.blocks or not self.solvable(cell):
+        if cell in {START, self.cat, self.mouse.cell} | self.maze.blocks:
             self.refuse(cell)
             return
         self.cheese = cell
         self.history.mark("cheese")
+        self.celebrated = False
+        self.check_paths()
 
     def handle(self, event):
         if event.type == pygame.QUIT:
@@ -210,7 +241,7 @@ class App:
         elif event.type == pygame.MOUSEBUTTONUP and event.button == 1 and self.dragging:
             self.drop_cheese(event.pos)
 
-    def go(self, action):
+    def go(self, action, choice="you"):
         if self.ended:
             return
         if self.walk:
@@ -220,7 +251,7 @@ class App:
         moved = self.mouse.move(action)
         turn = (HEADINGS[action] - self.angle + 180) % 360 - 180
         self.walk = {
-            "action": action, "start": start, "end": step(start, action), "moved": moved,
+            "action": action, "choice": choice, "start": start, "end": step(start, action), "moved": moved,
             "angle": self.angle, "turn": turn, "began": time.monotonic(),
         }
 
@@ -228,7 +259,7 @@ class App:
         action, explored = self.choose()
         self.tries[explored] += 1
         self.trail = (self.trail + [(self.mouse.cell, explored)])[-TRAIL:]
-        self.go(action)
+        self.go(action, "random" if explored else "best")
 
     def run_fast(self):
         for _ in range(FAST_MOVES):
@@ -238,23 +269,24 @@ class App:
             self.trail = (self.trail + [(before, explored)])[-TRAIL:]
             self.mouse.move(action)
             self.angle = HEADINGS[action]
-            points, over = self.learn(before, action)
+            points, over = self.learn(before, action, "random" if explored else "best")
             if over:
                 self.popups = [(points, self.mouse.cell, time.monotonic())]
                 self.round += 1
                 self.start_round()
         self.place = self.mouse.cell
 
-    def learn(self, before, action):
+    def learn(self, before, action, choice):
         points = give_points(self.mouse.cell, self.cheese, self.cat)
         over = round_over(self.mouse.cell, self.cheese, self.cat)
-        self.mouse.feel(before, action, points, over)
+        push = self.mouse.feel(before, action, points, over)
+        self.behind.record(choice, push)
         if over:
             self.history.add_round(self.mouse.points)
         return points, over
 
-    def reward(self, before, action):
-        points, over = self.learn(before, action)
+    def reward(self, before, action, choice):
+        points, over = self.learn(before, action, choice)
         self.popups.append((points, self.mouse.cell, time.monotonic()))
         if over:
             self.ended = time.monotonic()
@@ -277,7 +309,7 @@ class App:
                 return
             self.place = self.mouse.cell
             self.walk = None
-            self.reward(walk["start"], walk["action"])
+            self.reward(walk["start"], walk["action"], walk["choice"])
         if self.ended:
             return
         if self.waiting:
@@ -297,6 +329,9 @@ class App:
     def draw(self):
         self.screen.fill(BG)
         self.screen.blit(self.title, self.title.get_rect(midleft=(MARGIN, HEADER / 2)))
+        if self.found:
+            left = MARGIN + self.title.get_width() + 20
+            self.screen.blit(self.found_face, self.found_face.get_rect(midleft=(left, HEADER / 2)))
         pointer = pygame.mouse.get_pos()
         hovering = False
         for name, area, _ in self.buttons():
@@ -324,12 +359,21 @@ class App:
         if not (self.ended and self.mouse.cell == self.cat):
             self.screen.blit(mouse, mouse.get_rect(center=self.middle(self.place)))
         self.draw_popups()
+        if self.stuck:
+            self.screen.blit(*self.bubble)
         self.draw_counts()
 
     def draw_panel(self):
         self.screen.blit(self.curve_card, (self.panel_left, HEADER))
+        top = HEADER + CURVE + GAP
+        self.screen.blit(self.behind_card, (self.panel_left, top))
+        self.behind.tick(self.fast)
+        self.behind.draw(
+            self.screen, self.panel_left + 22, top + 28,
+            0 if self.policy else EXPLORE, self.route, self.shortest,
+        )
         self.screen.blit(self.hint_card, (self.panel_left, HEADER + SIDE - HINTS))
-        self.screen.blit(self.chart.draw(self.history), (self.panel_left + 8, HEADER + 54))
+        self.screen.blit(self.chart.draw(self.history), (self.panel_left + 8, HEADER + 50))
         if self.history.curve:
             label = self.font.render(f"{self.history.curve[-1]:+.0f}", True, TEXT)
             self.screen.blit(label, label.get_rect(topright=(self.panel_left + PANEL - 22, HEADER + 17)))

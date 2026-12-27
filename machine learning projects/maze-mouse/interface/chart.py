@@ -1,13 +1,13 @@
 import pygame
 
-from interface.theme import ACCENT, BORDER, CHEESE_COLOR, FONT, MUTED, TEXT, WALL, smooth
+from interface.theme import ACCENT, BORDER, CHEESE_COLOR, FONT, GOOD, MUTED, TEXT, WALL, smooth
 
 TOP = 100
 BOTTOM = -300
 LINES = (100, 0, -100, -200, -300)
 LEFT = 48
 DOWN = 30
-COLORS = {"cheese": CHEESE_COLOR, "wall": WALL}
+COLORS = {"cheese": CHEESE_COLOR, "wall": WALL, "found": GOOD}
 
 
 class CurveChart:
