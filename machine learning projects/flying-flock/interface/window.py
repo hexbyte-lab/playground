@@ -4,7 +4,9 @@ import time
 import pygame
 
 from baseline.best import Baseline
+from features.normalize import make_features
 from flock.flight import Flight
+from interface.senses import SPACE, TALL, SensesView
 from interface.theme import (
     BG, BOLD, FEATHERS, GOOD, TEXT,
     button_face, draw_bird, draw_sky, round_corners, shadowed, tower_face,
@@ -13,11 +15,11 @@ from sky.towers import HEIGHT, WIDTH
 
 FPS = 60
 MARGIN = 32
-HEADER = 96
+HEADER = 80
 TILT = 5
 PAUSE = 0.5
 PRESS = (pygame.K_SPACE, pygame.K_UP)
-WINDOW = (WIDTH + 2 * MARGIN, HEADER + HEIGHT + MARGIN)
+WINDOW = (WIDTH + 2 * MARGIN, HEADER + HEIGHT + SPACE + TALL + 24)
 
 
 class App:
@@ -37,6 +39,7 @@ class App:
         self.tower = tower_face()
         self.tower_above = pygame.transform.flip(self.tower, False, True)
         self.new_best = button_face("New best!", GOOD, BG)
+        self.senses = SensesView(WIDTH)
         self.baseline = baseline or Baseline()
         self.open = True
         self.get_ready()
@@ -83,6 +86,7 @@ class App:
         for tower in self.flight.towers.line:
             self.view.blit(self.tower_above, (tower.x, tower.top - HEIGHT))
             self.view.blit(self.tower, (tower.x, tower.bottom))
+        self.senses.draw_lines(self.view, self.bird, self.flight.towers.line)
         now = time.monotonic()
         waiting = not self.playing
         float_up = 8 * math.sin(now * 4) if waiting else 0
@@ -100,7 +104,7 @@ class App:
             self.view.blit(self.new_best, self.new_best.get_rect(center=(middle, 160)))
         if not self.playing or self.ended:
             hint = shadowed(self.large, "Space to try again" if self.ended else "Space to flap")
-            self.view.blit(hint, hint.get_rect(center=(middle, HEIGHT / 2)))
+            self.view.blit(hint, hint.get_rect(center=(middle, HEIGHT * 0.7)))
 
     def draw(self):
         self.screen.fill(BG)
@@ -111,6 +115,8 @@ class App:
         self.draw_words()
         self.view.blit(self.corners, (0, 0))
         self.screen.blit(self.view, (MARGIN, HEADER))
+        features = make_features(self.flight.birds, self.flight.towers.line)[0]
+        self.senses.draw_cards(self.screen, MARGIN, HEADER + HEIGHT + SPACE, features)
 
     def frame(self):
         for event in pygame.event.get():

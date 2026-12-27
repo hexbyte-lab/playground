@@ -17,6 +17,7 @@ STONE_DARK = "#66749b"
 WINDOW_LIGHT = "#ffd966"
 FEATHERS = "#ffd966"
 GOOD = "#3ddc97"
+SENSES = {"height": "#3ddc97", "speed": "#ffb454", "tower": "#5fd4ff", "gap": "#ff9fb2"}
 
 SHARP = 3
 BIRD_SIZE = 48
