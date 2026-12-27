@@ -2,6 +2,8 @@ import math
 import random
 
 GROUPS = 5
+FEWEST = 2
+MOST = 8
 
 
 def drop_dots(count=GROUPS):
