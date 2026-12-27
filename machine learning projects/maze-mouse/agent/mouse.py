@@ -1,4 +1,4 @@
-from exploration.choose import choose_action
+from exploration.choose import EXPLORE, choose_action
 from learning.scores import new_scores, push_score
 from maze.grid import step
 
@@ -12,8 +12,8 @@ class Mouse:
         self.scores = new_scores(maze.size)
         self.points = 0
 
-    def choose(self):
-        return choose_action(self.scores, self.cell)
+    def choose(self, explore=EXPLORE):
+        return choose_action(self.scores, self.cell, explore)
 
     def feel(self, before, action, points, over):
         self.points += points

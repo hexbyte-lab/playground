@@ -4,15 +4,20 @@ import time
 import pygame
 
 from agent.mouse import START, Mouse
+from curve.history import History
+from exploration.choose import EXPLORE
+from interface.chart import CurveChart
 from interface.theme import (
     ACCENT, ACCENT_HOVER, BAD, BEST, BG, BOLD, BORDER, CARD, CELL, FLOOR, FONT, FOOTER,
-    GOOD, HEADER, MARGIN, MUTED, PADDING, RANDOM, TEXT,
-    button_face, dot_face, draw_cat, draw_cheese, draw_maze, draw_mouse, way_face,
+    GAP, GOOD, HEADER, MARGIN, MUTED, PADDING, PANEL, RANDOM, TEXT,
+    arrow_face, block_face, button_face, dot_face, draw_cat, draw_cheese, draw_maze, draw_mouse,
+    rounded_box, way_face,
 )
 from learning.scores import WAYS
 from maze.grid import SIZE, step
-from maze.places import build_world
-from reward.points import CHEESE, STEP, give_points, round_over
+from maze.places import build_world, find_path
+from policy.best import best_way
+from reward.points import REWARDS, give_points, round_over
 
 FPS = 60
 WALK = 0.16
@@ -25,7 +30,9 @@ SHADES = 20
 HEADINGS = {"up": 0, "left": 90, "down": 180, "right": 270}
 KEYS = {pygame.K_UP: "up", pygame.K_DOWN: "down", pygame.K_LEFT: "left", pygame.K_RIGHT: "right"}
 SIDE = SIZE * CELL + 2 * PADDING
-WINDOW = (SIDE + 2 * MARGIN, HEADER + SIDE + FOOTER)
+HINTS = 150
+FLASH = 0.5
+WINDOW = (SIDE + GAP + PANEL + 2 * MARGIN, HEADER + SIDE + FOOTER)
 
 
 class App:
@@ -46,6 +53,9 @@ class App:
         self.running = False
         self.hovering = False
         self.fast = False
+        self.policy = False
+        self.dragging = None
+        self.flash = None
         self.dots = {
             explored: [dot_face(color, 6, (age + 1) / TRAIL) for age in range(TRAIL)]
             for explored, color in ((False, BEST), (True, RANDOM))
@@ -54,7 +64,9 @@ class App:
             (action, good, shade): way_face(action, GOOD if good else BAD, 0.12 + 0.88 * shade / SHADES)
             for action in WAYS for good in (True, False) for shade in range(1, SHADES + 1)
         }
+        self.arrows = {(action, sure): arrow_face(action, 1 if sure else 0.35) for action in WAYS for sure in (True, False)}
         self.build_buttons()
+        self.build_panel()
         self.new_maze()
 
     def build_buttons(self):
@@ -62,14 +74,32 @@ class App:
         soft = ((CARD, TEXT, BORDER), (FLOOR[0], TEXT, BORDER))
         self.faces = {
             name: [button_face(name, *style) for style in styles]
-            for name, styles in (("Start", solid), ("Pause", solid), ("Fast", soft), ("Slow", soft), ("New maze", soft))
+            for name, styles in (
+                ("Start", solid), ("Pause", solid), ("Fast", soft), ("Slow", soft), ("Policy", soft),
+                ("Explore", soft), ("New maze", soft),
+            )
         }
+
+    def build_panel(self):
+        self.panel_left = MARGIN + SIDE + GAP
+        self.curve_card = rounded_box((PANEL, SIDE - HINTS - GAP), 20, CARD, BORDER)
+        self.hint_card = rounded_box((PANEL, HINTS), 20, CARD, BORDER)
+        heading = pygame.font.Font(BOLD, 20)
+        self.curve_card.blit(heading.render("Learning curve", True, TEXT), (22, 16))
+        block = block_face(36)
+        cheese = pygame.transform.smoothscale(self.cheese_art, (40, 40))
+        for art, text, y in ((cheese, "Drag the cheese", 46), (block, "Tap a square for a wall", 104)):
+            self.hint_card.blit(art, art.get_rect(center=(44, y)))
+            label = self.font.render(text, True, TEXT)
+            self.hint_card.blit(label, label.get_rect(midleft=(80, y)))
+        self.chart = CurveChart((PANEL - 24, SIDE - HINTS - GAP - 64))
 
     def buttons(self):
         right = WINDOW[0] - MARGIN
         for name, widest, action in (
             ("Pause" if self.running else "Start", "Pause", self.toggle),
             ("Slow" if self.fast else "Fast", "Slow", self.change_speed),
+            ("Explore" if self.policy else "Policy", "Explore", self.change_policy),
             ("New maze", "New maze", self.new_maze),
         ):
             yield name, self.faces[name][0].get_rect(midright=(right, HEADER / 2)), action
@@ -81,6 +111,9 @@ class App:
         self.board = draw_maze(self.maze)
         self.tries = {False: 0, True: 0}
         self.round = 1
+        self.history = History()
+        self.dragging = None
+        self.flash = None
         self.popups = []
         self.start_round()
 
@@ -102,6 +135,56 @@ class App:
         if self.fast:
             self.running = True
 
+    def change_policy(self):
+        self.policy = not self.policy
+
+    def choose(self):
+        return self.mouse.choose(0 if self.policy else EXPLORE)
+
+    def cell_at(self, spot):
+        column = (spot[0] - MARGIN - PADDING) // CELL
+        row = (spot[1] - HEADER - PADDING) // CELL
+        return (row, column) if self.maze.inside((row, column)) else None
+
+    def solvable(self, cheese):
+        return all(find_path(self.maze, start, cheese, avoid=self.cat) for start in {START, self.mouse.cell} - {self.cat})
+
+    def refuse(self, cell):
+        self.flash = (cell, time.monotonic())
+
+    def press(self, spot):
+        cell = self.cell_at(spot)
+        if cell == self.cheese:
+            self.dragging = spot
+        elif cell:
+            self.tap(cell)
+
+    def tap(self, cell):
+        if cell in self.maze.blocks:
+            self.maze.blocks.remove(cell)
+        else:
+            if cell in (START, self.cat, self.mouse.cell):
+                self.refuse(cell)
+                return
+            self.maze.blocks.add(cell)
+            if not self.solvable(self.cheese):
+                self.maze.blocks.remove(cell)
+                self.refuse(cell)
+                return
+        self.history.mark("wall")
+        self.board = draw_maze(self.maze)
+
+    def drop_cheese(self, spot):
+        self.dragging = None
+        cell = self.cell_at(spot)
+        if not cell or cell == self.cheese:
+            return
+        if cell in {START, self.cat, self.mouse.cell} | self.maze.blocks or not self.solvable(cell):
+            self.refuse(cell)
+            return
+        self.cheese = cell
+        self.history.mark("cheese")
+
     def handle(self, event):
         if event.type == pygame.QUIT:
             self.open = False
@@ -110,6 +193,8 @@ class App:
                 self.toggle()
             elif event.key == pygame.K_f:
                 self.change_speed()
+            elif event.key == pygame.K_p:
+                self.change_policy()
             elif event.key == pygame.K_n:
                 self.new_maze()
             elif event.key in KEYS and not self.running:
@@ -118,7 +203,12 @@ class App:
             for _, area, action in list(self.buttons()):
                 if area.collidepoint(event.pos):
                     action()
-                    break
+                    return
+            self.press(event.pos)
+        elif event.type == pygame.MOUSEMOTION and self.dragging:
+            self.dragging = event.pos
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1 and self.dragging:
+            self.drop_cheese(event.pos)
 
     def go(self, action):
         if self.ended:
@@ -135,7 +225,7 @@ class App:
         }
 
     def explore(self):
-        action, explored = self.mouse.choose()
+        action, explored = self.choose()
         self.tries[explored] += 1
         self.trail = (self.trail + [(self.mouse.cell, explored)])[-TRAIL:]
         self.go(action)
@@ -143,7 +233,7 @@ class App:
     def run_fast(self):
         for _ in range(FAST_MOVES):
             before = self.mouse.cell
-            action, explored = self.mouse.choose()
+            action, explored = self.choose()
             self.tries[explored] += 1
             self.trail = (self.trail + [(before, explored)])[-TRAIL:]
             self.mouse.move(action)
@@ -159,6 +249,8 @@ class App:
         points = give_points(self.mouse.cell, self.cheese, self.cat)
         over = round_over(self.mouse.cell, self.cheese, self.cat)
         self.mouse.feel(before, action, points, over)
+        if over:
+            self.history.add_round(self.mouse.points)
         return points, over
 
     def reward(self, before, action):
@@ -211,28 +303,66 @@ class App:
             hover = area.collidepoint(pointer)
             hovering = hovering or hover
             self.screen.blit(self.faces[name][hover], area)
+        hovering = bool(hovering or self.dragging or self.cell_at(pointer))
         if hovering != self.hovering:
             self.hovering = hovering
             pygame.mouse.set_cursor(pygame.SYSTEM_CURSOR_HAND if hovering else pygame.SYSTEM_CURSOR_ARROW)
         self.screen.blit(self.board, (MARGIN, HEADER))
-        self.draw_scores()
+        self.draw_panel()
+        self.draw_flash()
+        if self.policy:
+            self.draw_policy()
+        else:
+            self.draw_scores()
         for age, (cell, explored) in enumerate(self.trail, TRAIL - len(self.trail)):
             dot = self.dots[explored][age]
             self.screen.blit(dot, dot.get_rect(center=self.middle(cell)))
-        for art, cell in ((self.cheese_art, self.cheese), (self.cat_art, self.cat)):
-            self.screen.blit(art, art.get_rect(center=self.middle(cell)))
+        self.screen.blit(self.cat_art, self.cat_art.get_rect(center=self.middle(self.cat)))
+        cheese_spot = self.dragging or self.middle(self.cheese)
+        self.screen.blit(self.cheese_art, self.cheese_art.get_rect(center=cheese_spot))
         mouse = pygame.transform.rotozoom(self.art, self.angle, 0.5)
         if not (self.ended and self.mouse.cell == self.cat):
             self.screen.blit(mouse, mouse.get_rect(center=self.middle(self.place)))
         self.draw_popups()
         self.draw_counts()
 
+    def draw_panel(self):
+        self.screen.blit(self.curve_card, (self.panel_left, HEADER))
+        self.screen.blit(self.hint_card, (self.panel_left, HEADER + SIDE - HINTS))
+        self.screen.blit(self.chart.draw(self.history), (self.panel_left + 8, HEADER + 54))
+        if self.history.curve:
+            label = self.font.render(f"{self.history.curve[-1]:+.0f}", True, TEXT)
+            self.screen.blit(label, label.get_rect(topright=(self.panel_left + PANEL - 22, HEADER + 17)))
+
+    def draw_flash(self):
+        if not self.flash:
+            return
+        cell, born = self.flash
+        age = (time.monotonic() - born) / FLASH
+        if age >= 1:
+            self.flash = None
+            return
+        tile = pygame.Surface((CELL, CELL))
+        tile.fill(BAD)
+        tile.set_alpha(round(170 * (1 - age)))
+        x, y = self.middle(cell)
+        self.screen.blit(tile, (x - CELL / 2, y - CELL / 2))
+
+    def draw_policy(self):
+        for row, column in zip(*self.mouse.scores.any(axis=2).nonzero()):
+            cell = (int(row), int(column))
+            action = best_way(self.mouse.scores, cell)
+            if cell in {self.cheese, self.cat} | self.maze.blocks or not self.maze.can_move(cell, action):
+                continue
+            face = self.arrows[action, bool(self.mouse.scores[cell].max() > 0)]
+            self.screen.blit(face, face.get_rect(center=self.middle(cell)))
+
     def draw_scores(self):
         for row, column, way in zip(*self.mouse.scores.nonzero()):
             cell, action = (int(row), int(column)), WAYS[way]
-            if self.maze.can_move(cell, action):
+            if cell not in self.maze.blocks and self.maze.can_move(cell, action):
                 score = self.mouse.scores[cell][way]
-                shade = max(1, round(min(1, abs(score) / CHEESE) ** 0.6 * SHADES))
+                shade = max(1, round(min(1, abs(score) / REWARDS["cheese"]) ** 0.6 * SHADES))
                 x, y = self.middle(cell)
                 self.screen.blit(self.ways[action, bool(score > 0), shade], (x - CELL / 2, y - CELL / 2))
 
@@ -241,7 +371,7 @@ class App:
         self.popups = [popup for popup in self.popups if now - popup[2] < self.popup_life(popup[0])]
         for points, cell, born in self.popups:
             age = (now - born) / self.popup_life(points)
-            font, color = (self.small, TEXT) if points == STEP else (self.large, GOOD if points > 0 else BAD)
+            font, color = (self.small, TEXT) if points == REWARDS["step"] else (self.large, GOOD if points > 0 else BAD)
             x, y = self.middle(cell)
             for ink, shift in (("#0e1116", 2), (color, 0)):
                 text = font.render(f"{points:+d}", True, ink)
@@ -250,7 +380,7 @@ class App:
                 self.screen.blit(text, spot.clamp(self.screen.get_rect()))
 
     def popup_life(self, points):
-        return POPUP if points == STEP else ROUND_END
+        return POPUP if points == REWARDS["step"] else ROUND_END
 
     def draw_counts(self):
         middle = HEADER + SIDE + FOOTER / 2
@@ -260,9 +390,9 @@ class App:
             text = self.font.render(f"{name}  {self.tries[explored]:,}", True, TEXT)
             self.screen.blit(text, text.get_rect(midleft=(x + 22, middle)))
         points = self.font.render(f"points  {self.mouse.points:+d}" if self.mouse.points else "points  0", True, TEXT)
-        self.screen.blit(points, points.get_rect(midright=(WINDOW[0] - MARGIN, middle)))
+        self.screen.blit(points, points.get_rect(midright=(MARGIN + SIDE, middle)))
         count = self.font.render(f"round  {self.round}", True, MUTED)
-        self.screen.blit(count, count.get_rect(midright=(WINDOW[0] - MARGIN - 130, middle)))
+        self.screen.blit(count, count.get_rect(midright=(MARGIN + SIDE - 130, middle)))
 
     def frame(self):
         for event in pygame.event.get():

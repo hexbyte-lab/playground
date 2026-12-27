@@ -14,6 +14,7 @@ class Maze:
     def __init__(self, size=SIZE, shortcuts=SHORTCUTS):
         self.size = size
         self.doors = set()
+        self.blocks = set()
         self.carve()
         self.add_shortcuts(shortcuts)
 
@@ -21,7 +22,8 @@ class Maze:
         return 0 <= cell[0] < self.size and 0 <= cell[1] < self.size
 
     def can_move(self, cell, action):
-        return frozenset((cell, step(cell, action))) in self.doors
+        following = step(cell, action)
+        return following not in self.blocks and frozenset((cell, following)) in self.doors
 
     def carve(self):
         trail = [(0, 0)]
@@ -42,7 +44,7 @@ class Maze:
             (cell, action)
             for cell in ((row, column) for row in range(self.size) for column in range(self.size))
             for action in ("down", "right")
-            if self.inside(step(cell, action)) and not self.can_move(cell, action)
+            if self.inside(step(cell, action)) and frozenset((cell, step(cell, action))) not in self.doors
         ]
 
     def add_shortcuts(self, count):

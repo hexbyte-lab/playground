@@ -10,6 +10,7 @@ FLOOR = ("#222833", "#262d39")
 WALL = "#8b9ac0"
 BEST = "#7c9cff"
 RANDOM = "#ffb454"
+CHEESE_COLOR = "#ffd966"
 MUTED = "#9aa4b2"
 GOOD = "#3ddc97"
 BAD = "#ff6b6b"
@@ -19,8 +20,11 @@ HEADER = 96
 FOOTER = 58
 PADDING = 20
 CELL = 60
+PANEL = 340
+GAP = 20
 SHARP = 3
 MOUSE_SIZE = 56
+TURNS = {"up": 0, "left": 90, "down": 180, "right": 270}
 FONT = "C:/Windows/Fonts/segoeui.ttf"
 BOLD = "C:/Windows/Fonts/seguisb.ttf"
 
@@ -71,6 +75,27 @@ def draw_walls(maze, side, color):
     return smooth(big, (side, side))
 
 
+def block_face(size=CELL):
+    unit = size * SHARP
+    big = pygame.Surface((unit, unit), pygame.SRCALPHA)
+    edge = unit // 15
+    pygame.draw.rect(big, "#5d6a8c", (edge, edge, unit - 2 * edge, unit - 2 * edge), border_radius=unit // 7)
+    pygame.draw.rect(big, WALL, (edge, edge, unit - 2 * edge, unit - 4 * edge), border_radius=unit // 7)
+    return smooth(big, (size, size))
+
+
+def arrow_face(action, strength):
+    unit = CELL * SHARP
+    big = pygame.Surface((unit, unit), pygame.SRCALPHA)
+    middle = unit / 2
+    head = [(middle, unit * 0.22), (middle - unit * 0.2, unit * 0.47), (middle + unit * 0.2, unit * 0.47)]
+    pygame.draw.polygon(big, ACCENT, head)
+    pygame.draw.rect(big, ACCENT, (middle - unit * 0.065, unit * 0.44, unit * 0.13, unit * 0.34), border_radius=unit // 25)
+    face = smooth(pygame.transform.rotate(big, TURNS[action]), (CELL, CELL))
+    face.set_alpha(round(255 * strength))
+    return face
+
+
 def draw_maze(maze):
     side = maze.size * CELL + 2 * PADDING
     board = rounded_box((side, side), 20, CARD, BORDER)
@@ -82,6 +107,8 @@ def draw_maze(maze):
     shadow = smooth(smooth(shadow, (side // 4, side // 4)), (side, side))
     board.blit(shadow, (0, 5))
     board.blit(draw_walls(maze, side, WALL), (0, 0))
+    for row, column in maze.blocks:
+        board.blit(block_face(), (PADDING + column * CELL, PADDING + row * CELL))
     return board
 
 
@@ -151,7 +178,6 @@ def way_face(action, color, strength):
     middle, tip, base, half = unit / 2, unit * 0.1, unit * 0.27, unit * 0.15
     points = [(middle, tip), (middle - half, base), (middle + half, base)]
     pygame.draw.polygon(big, color, points)
-    turns = {"up": 0, "left": 90, "down": 180, "right": 270}
-    face = smooth(pygame.transform.rotate(big, turns[action]), (CELL, CELL))
+    face = smooth(pygame.transform.rotate(big, TURNS[action]), (CELL, CELL))
     face.set_alpha(round(255 * strength))
     return face
