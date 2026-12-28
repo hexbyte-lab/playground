@@ -3,6 +3,7 @@ import math
 import pygame
 
 from game.paddle import HEIGHT, WIDE, WIDTH
+from game.wall import WALL_BOTTOM
 
 RADIUS = 9
 START, FASTEST = 6.5, 12
@@ -13,7 +14,7 @@ WIDEST_ANGLE = math.radians(60)
 class Ball:
     def __init__(self, paddle, level):
         self.speed = min(FASTEST, START + 0.6 * (level - 1))
-        self.across = self.down = 0
+        self.across = self.down = self.touch = 0
         self.rest(paddle)
 
     @property
@@ -31,15 +32,17 @@ class Ball:
         self.across, self.down = math.sin(angle), -math.cos(angle)
 
     def move(self, paddle, blocks):
-        hits = []
+        hits, bounced = [], False
         steps = math.ceil(self.speed / STEP)
         for _ in range(steps):
             hits += self.shift(self.speed / steps, blocks)
             if self.down > 0 and self.area.colliderect(paddle.area) and self.y < paddle.area.bottom:
                 self.y = paddle.area.top - RADIUS
-                self.aim(WIDEST_ANGLE * max(-1, min(1, (self.x - paddle.x) / (WIDE / 2))))
+                self.touch = max(-1, min(1, (self.x - paddle.x) / (WIDE / 2)))
+                self.aim(WIDEST_ANGLE * self.touch)
                 self.speed = min(FASTEST, self.speed + 0.08)
-        return hits
+                bounced = True
+        return hits, bounced
 
     def shift(self, length, blocks):
         hits = []
@@ -66,5 +69,7 @@ class Ball:
 
     def touching(self, blocks):
         area = self.area
+        if area.top > WALL_BOTTOM:
+            return None
         found = [block for block in blocks if area.colliderect(block.area)]
         return min(found, key=lambda block: math.dist(block.area.center, area.center), default=None)
