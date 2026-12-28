@@ -24,5 +24,20 @@ class Block:
         return pygame.Rect(x, TOP + self.row * (TALL + SPACE), WIDE, TALL)
 
 
+BLOCKS = [Block(row, column) for row in range(ROWS) for column in range(COLUMNS)]
+
+
 def build_wall():
-    return [Block(row, column) for row in range(ROWS) for column in range(COLUMNS)]
+    return dict(enumerate(BLOCKS))
+
+
+def blocks_near(left, top, size):
+    for row in range(max(0, (top - TOP) // (TALL + SPACE)), min(ROWS, (top + size - 1 - TOP) // (TALL + SPACE) + 1)):
+        if top - TOP - row * (TALL + SPACE) >= TALL:
+            continue
+        for column in range(
+            max(0, (left - EDGE) // (WIDE + SPACE)),
+            min(COLUMNS, (left + size - 1 - EDGE) // (WIDE + SPACE) + 1),
+        ):
+            if left - EDGE - column * (WIDE + SPACE) < WIDE:
+                yield row * COLUMNS + column
